@@ -297,3 +297,41 @@ test('removed results do not consume the five visible places across pages', asyn
   assert.deepEqual(summary.packages.map(pkg => pkg.name), ['a', 'b', 'c', 'd', 'e'])
   assert.equal(summary.more, true)
 })
+
+test('empty registry lookups and 404s ping once without blocking the popup', { timeout: 2000 }, async t => {
+  const local = area()
+  await local.set({ catalog: { hosts, registries, expires: Date.now() + 60000 } })
+  const api = service({ local, session: area() }, '2.3.4')
+  const pings = []
+  const pending = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/ping')) {
+      pings.push(new URL(url).pathname)
+      await pending.promise
+      return Response.json({ message: 'pong' })
+    }
+    if (url.includes('rubygems.org')) return new Response(null, { status: 404 })
+    return Response.json([])
+  })
+  const target = identify('https://www.npmjs.com/package/@team/tool/v/1.0.0', sites)
+  const result = await api.summary(target)
+  assert.deepEqual(result.packages, [])
+  assert.deepEqual(result.errors, [])
+  await api.summary(identify('https://www.npmjs.com/package/@team/tool', sites))
+  await api.summary(identify('https://rubygems.org/gems/rails', sites))
+  pending.resolve()
+  assert.deepEqual(pings, [
+    '/api/v1/registries/npmjs.org/packages/%40team%2Ftool/ping',
+    '/api/v1/registries/rubygems.org/packages/rails/ping',
+  ])
+})
+
+test('registry lookup errors do not trigger package pings', async t => {
+  const local = area()
+  await local.set({ catalog: { hosts, registries, expires: Date.now() + 60000 } })
+  const api = service({ local, session: area() }, '2.3.4')
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 429 }))
+  const result = await api.summary(identify('https://rubygems.org/gems/rails', sites))
+  assert.deepEqual(result.errors, ['Package'])
+  assert.equal(request.mock.callCount(), 1)
+})

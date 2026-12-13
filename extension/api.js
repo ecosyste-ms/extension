@@ -92,16 +92,19 @@ export function service(storage, version) {
     })
   }
 
+  function pingPackage({ registry, name }, cooldown = day) {
+    if (!registry || !name) return
+    const url = packages + 'registries/' + encodeURIComponent(registry) + '/packages/' + encodeURIComponent(name) + '/ping'
+    cached('ping:' + url, async () => {
+      await request(url)
+      return true
+    }, cooldown).catch(console.warn)
+  }
+
   function packageRecord(data) {
     const pkg = compactPackage(data)
     const cooldown = Number.isFinite(pkg.rank) && pkg.rank < 1 ? day / 2 : day
-    if (pkg.registry && pkg.name && Date.now() - Date.parse(pkg.last_synced_at) >= cooldown) {
-      const url = packages + 'registries/' + encodeURIComponent(pkg.registry) + '/packages/' + encodeURIComponent(pkg.name) + '/ping'
-      cached('ping:' + url, async () => {
-        await request(url)
-        return true
-      }, cooldown).catch(console.warn)
-    }
+    if (Date.now() - Date.parse(pkg.last_synced_at) >= cooldown) pingPackage(pkg, cooldown)
     return pkg
   }
 
@@ -159,7 +162,10 @@ export function service(storage, version) {
     const { registry, name } = target
     const pkg = await cached(JSON.stringify(target), async () => {
       const result = await request(packages + 'registries/' + encodeURIComponent(registry) + '/lookup?' + new URLSearchParams({ name }))
-      return result?.data[0] ? packageRecord(result.data[0]) : null
+      if (result && !Array.isArray(result.data)) throw new Error('Invalid package lookup response')
+      if (result?.data.length) return packageRecord(result.data[0])
+      pingPackage(target)
+      return null
     }).catch(failed('Package'))
     const source = identify(pkg?.repository_url, await getSites())
     const repo = source?.repository ? await repository(source.repository).catch(failed('Repository')) : null
