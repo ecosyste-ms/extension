@@ -21,6 +21,7 @@
   "host_permissions": [
     "https://repos.ecosyste.ms/*",
     "https://packages.ecosyste.ms/*",
+    "https://advisories.ecosyste.ms/*",
     "https://github.com/*",
     "https://gitlab.com/*",
     "https://codeberg.org/*",

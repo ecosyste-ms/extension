@@ -343,6 +343,61 @@ test('version pages select the viewed release without including query parameters
   assert.equal(viewedVersion('https://crates.io/crates/foo/dependencies', 'crates.io'), undefined)
 })
 
+test('direct advisories separate version matches from paginated history and mark withdrawals', async t => {
+  const api = service({ session: area() })
+  const pkg = { ecosystem: 'npm', name: '@org/pkg' }
+  const version = { ...pkg, version: '1.0.0+build' }
+  const report = {
+    identifiers: ['example'], html_url: 'https://advisories.ecosyste.ms/advisories/example',
+    packages: [
+      { ecosystem: 'npm', package_name: '@org/pkg', versions: [{ first_patched_version: '1.0.1' }] },
+      { ecosystem: 'npm', package_name: 'other', versions: [{ first_patched_version: '5.0.0' }] },
+    ],
+  }
+  const withdrawn = { identifiers: ['old'], withdrawn_at: '2026-01-01' }
+  const request = t.mock.method(globalThis, 'fetch', async url => {
+    const { origin, pathname, searchParams } = new URL(url)
+    assert.equal(origin + pathname, 'https://advisories.ecosyste.ms/api/v1/advisories')
+    assert.equal(searchParams.get('package_name'), pkg.name)
+    assert.equal(searchParams.get('ecosystem'), 'npm')
+    if (searchParams.get('version') === version.version) return Response.json([report, withdrawn])
+    if (searchParams.has('version')) return Response.json([])
+    if (searchParams.get('page') === '2') return Response.json([withdrawn])
+    return Response.json([report], { headers: { 'total-pages': '2' } })
+  })
+  const matches = await api.advisories(version)
+  assert.equal(matches.length, 1)
+  assert.deepEqual(matches[0].fixed_versions, ['1.0.1'])
+  assert.equal(matches[0].html_url, report.html_url)
+  assert.deepEqual(await api.advisories({ ...pkg, version: '1.0.1' }), [])
+  const history = await api.advisories(pkg)
+  assert.equal(history.length, 2)
+  assert.equal(history[1].withdrawn_at, withdrawn.withdrawn_at)
+  assert.deepEqual(await api.advisories(version), matches)
+  assert.deepEqual(await api.advisories(pkg), history)
+  assert.equal(request.mock.callCount(), 4)
+})
+
+test('failed advisory lookups do not become cached empty results', async t => {
+  const api = service({ session: area() })
+  const pkg = { ecosystem: 'rubygems', name: 'activerecord', version: '7.0.0' }
+  let attempts = 0
+  t.mock.method(globalThis, 'fetch', async () => attempts++ ? Response.json([]) : new Response(null, { status: 404 }))
+  await assert.rejects(api.advisories(pkg))
+  assert.deepEqual(await api.advisories(pkg), [])
+})
+
+test('dependency counts still use the matching Packages version', async t => {
+  const api = service({ session: area() })
+  const pkg = { registry: 'npmjs.org', name: '@org/pkg', version: '1.0.0' }
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.ok(url.includes('/registries/npmjs.org/packages/%40org%2Fpkg/versions/'))
+    return Response.json({ number: '1.0.0', dependencies: [{ package_name: 'foo' }] })
+  })
+  assert.equal(await api.dependencies(pkg), 1)
+  assert.equal(await api.dependencies({ ...pkg, version: '2.0.0' }), null)
+})
+
 test('history keeps dated releases in descending order and excludes drafts', async t => {
   const api = service({ session: area() })
   const request = t.mock.method(globalThis, 'fetch', async url => Response.json([

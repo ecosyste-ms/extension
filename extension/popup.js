@@ -310,12 +310,96 @@ async function activity(panel, repo, pkg, packages) {
   }
 }
 
+function advisory(parent, item, historical = false) {
+  const row = add(parent, 'div', null, 'advisory')
+  const id = item.identifiers?.find(value => value.startsWith('CVE-')) || item.identifiers?.[0]
+  link(row, id || 'Advisory', item.html_url)
+  if (item.withdrawn_at) badge(row, 'Withdrawn')
+  else if (item.severity) badge(row, item.severity.toLowerCase(), historical ? '' : 'warning')
+  add(row, 'div', item.title)
+  if (historical) details(row, [date('Published', item.published_at)])
+  if (!item.withdrawn_at && item.fixed_versions.length) details(row, ['Patched in ' + item.fixed_versions.join(', ')])
+}
+
+async function advisoryHistory(section, identity) {
+  const list = add(section, 'details', null, 'advisory-history')
+  const heading = add(list, 'summary', 'Loading advisory history…')
+  try {
+    const reports = await browser.runtime.sendMessage({ advisories: identity })
+    if (!reports.length) return list.remove()
+    const withdrawn = reports.filter(item => item.withdrawn_at).length
+    heading.textContent = 'All versions · ' + reports.length + (reports.length === 1 ? ' advisory' : ' advisories')
+    if (withdrawn) heading.textContent += ' (' + withdrawn + ' withdrawn)'
+    function show() {
+      if (!list.open) return
+      list.removeEventListener('toggle', show)
+      for (const item of reports) advisory(list, item, true)
+    }
+    list.addEventListener('toggle', show)
+    show()
+  } catch {
+    list.remove()
+    add(section, 'small', 'Advisory history unavailable.')
+  }
+}
+
+function security(panel, repo, packages, viewed, tab) {
+  if (repo?.host && repo.full_name) {
+    const section = add(panel, 'section', null, 'checks')
+    if (Number.isFinite(repo.score)) add(section, 'strong', 'OpenSSF Scorecard · ' + repo.score + '/10')
+    link(section, 'Dependencies', repoUrl(repo) + '/dependencies')
+  }
+  const checks = []
+  for (const { distro, entries } of packageGroups(packages)) {
+    let parent = panel
+    if (entries.length > 1) {
+      parent = add(add(panel, 'section'), 'details')
+      add(parent, 'summary', entries[0].name + ' · ' + distro + ' · ' + entries.length + ' registries')
+    }
+    for (const pkg of entries) addCheck(parent, pkg)
+  }
+  if (!checks.length) add(panel, 'small', 'No package version available to check.')
+  return () => checks.forEach(check => check())
+
+  function addCheck(parent, pkg) {
+    const version = viewed || pkg.latest_release_number
+    if (!pkg.ecosystem || !pkg.name) return
+    const identity = { ecosystem: pkg.ecosystem, name: pkg.name }
+    const section = add(parent, 'section')
+    if (parent === panel) add(section, 'h2', pkg.name)
+    details(section, [pkg.registry, version && (viewed ? 'Viewing ' : 'Latest ') + version])
+    const status = add(section, 'small', version ? 'Checking advisories…' : 'No version available to check.')
+    const counts = add(section, 'small')
+    const matches = add(section, 'div')
+    if (version) {
+      browser.runtime.sendMessage({ advisories: { ...identity, version } }).then(reports => {
+        if (!reports.length) {
+          status.textContent = 'No advisories listed for this version.'
+          return
+        }
+        status.textContent = 'Affected by ' + reports.length + (reports.length === 1 ? ' advisory' : ' advisories')
+        if (parent !== panel) parent.open = true
+        tab.classList.add('alert')
+        tab.setAttribute('aria-label', 'Security, affected version')
+        for (const item of reports) advisory(matches, item)
+      }).catch(() => { status.textContent = 'Version check unavailable.' })
+    }
+    checks.push(() => {
+      advisoryHistory(section, identity)
+      if (!version || !pkg.registry) return
+      browser.runtime.sendMessage({ dependencies: { registry: pkg.registry, name: pkg.name, version } }).then(count => {
+        if (count != null) counts.textContent = count + (count === 1 ? ' direct dependency' : ' direct dependencies')
+      }).catch(() => counts.remove())
+    })
+  }
+}
+
 function tabs(overview, { repo, packages }, pkg, viewed) {
   const bar = add(main, 'div', null, 'tabs')
   bar.setAttribute('role', 'tablist')
   bar.setAttribute('aria-label', 'Project details')
-  const panels = [overview, document.createElement('div')]
-  const buttons = ['Overview', 'Activity'].map((label, index) => {
+  const panels = [overview, document.createElement('div'), document.createElement('div')]
+  const buttons = ['Overview', 'Activity', 'Security'].map((label, index) => {
     const tab = add(bar, 'button', label)
     const panel = panels[index]
     main.append(panel)
@@ -328,7 +412,7 @@ function tabs(overview, { repo, packages }, pkg, viewed) {
     panel.tabIndex = 0
     tab.onclick = () => select(index)
     tab.onkeydown = event => {
-      const next = { ArrowRight: (index + 1) % 2, ArrowLeft: (index + 1) % 2, Home: 0, End: 1 }[event.key]
+      const next = { ArrowRight: (index + 1) % 3, ArrowLeft: (index + 2) % 3, Home: 0, End: 2 }[event.key]
       if (next == null) return
       event.preventDefault()
       buttons[next].focus()
@@ -336,7 +420,7 @@ function tabs(overview, { repo, packages }, pkg, viewed) {
     }
     return tab
   })
-  const load = [null, () => activity(panels[1], repo, pkg, packages)]
+  const load = [null, () => activity(panels[1], repo, pkg, packages), security(panels[2], repo, packages, viewed, buttons[2])]
   function select(index) {
     buttons.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === index))

@@ -134,6 +134,7 @@ export function service(storage, version) {
         ...pick(repo, 'last_synced_at funding_links'),
         commits: repo.commit_stats?.total_commits,
         distribution: repo.commit_stats?.dds,
+        score: repo.scorecard?.data?.score,
         committers: repo.commit_stats?.total_committers,
         description: repo.description?.slice(0, 400),
         host: repo.host?.name,
@@ -201,5 +202,43 @@ export function service(storage, version) {
     })
   }
 
-  return { getSites, summary, latestRelease, history }
+  function dependencies({ registry, name, version }) {
+    const url = versionPath(registry, name) + '/' + encodeURIComponent(version)
+    return cached('dependencies:' + url, async () => {
+      const row = (await request(url))?.data
+      return row?.number === version ? row.dependencies?.length ?? null : null
+    })
+  }
+
+  function advisories({ ecosystem, name, version }) {
+    if (!ecosystem || !name) throw new Error('Missing package identity')
+    const params = new URLSearchParams({ ecosystem, package_name: name })
+    if (version) params.set('version', version)
+    params.set('per_page', 100)
+    const url = 'https://advisories.ecosyste.ms/api/v1/advisories?' + params
+    return cached(url, async () => {
+      const reports = []
+      for (let page = 1; ; page++) {
+        const result = await request(page === 1 ? url : url + '&page=' + page)
+        if (!Array.isArray(result?.data)) throw new Error('Advisory lookup unavailable')
+        for (const item of result.data) {
+          if (version && item.withdrawn_at) continue
+          const fixes = (item.packages ?? [])
+            .filter(pkg => pkg.ecosystem?.toLowerCase() === ecosystem.toLowerCase() &&
+              pkg.package_name?.toLowerCase() === name.toLowerCase())
+            .flatMap(pkg => pkg.versions ?? [])
+            .map(range => range.first_patched_version).filter(Boolean)
+          reports.push({
+            ...pick(item, 'identifiers title severity html_url published_at withdrawn_at'),
+            fixed_versions: [...new Set(fixes)],
+          })
+        }
+        if (!result.data.length || !(page < Number(result.headers.get('total-pages')) ||
+          result.headers.get('link')?.includes('rel="next"'))) break
+      }
+      return reports
+    })
+  }
+
+  return { getSites, summary, latestRelease, history, advisories, dependencies }
 }

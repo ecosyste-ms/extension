@@ -128,7 +128,16 @@ dl div { display: flex; flex-direction: column; justify-content: space-between; 
 }
 .tabs button:hover, .tabs [aria-selected="true"] { color: var(--accent); }
 .tabs [aria-selected="true"] { border-color: currentColor; }
-.history {
+.alert::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: light-dark(#d83449, #ff807d);
+  margin: 0 0 2px 5px;
+}
+.history, .checks {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -137,7 +146,9 @@ dl div { display: flex; flex-direction: column; justify-content: space-between; 
   padding-block: 5px;
 }
 .history small { flex-shrink: 0; }
-.history + .history { border-top: 1px solid var(--line); }
+.history + .history, .advisory { border-top: 1px solid var(--line); }
+.advisory { margin-top: 8px; padding-top: 8px; font-size: 13px; }
+.advisory .badge { margin-left: 6px; }
 
 main:has(.tabs) {
   display: flex;
@@ -146,3 +157,5 @@ main:has(.tabs) {
 }
 [role="tabpanel"] { overflow-y: auto; scrollbar-width: thin; }
 [role="tabpanel"] > section:first-child > dl:first-child { margin-top: 0; }
+.advisory-history { margin-top: 8px; }
+.advisory small { display: block; }
