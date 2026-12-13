@@ -56,3 +56,14 @@ export function age(iso) {
     : [Math.floor(minutes / 1440), 'day']
   return new Intl.RelativeTimeFormat().format(-amount, unit)
 }
+
+export function pageUrl(value) {
+  if (!URL.canParse(value)) return
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.hostname.startsWith('api.') || /^\/api(?:\/|$)/i.test(url.pathname)) return
+  return value
+}
+
+export function repoUrl(repo) {
+  return 'https://repos.ecosyste.ms/hosts/' + encodeURIComponent(repo.host) + '/repositories/' + encodeURIComponent(repo.full_name)
+}

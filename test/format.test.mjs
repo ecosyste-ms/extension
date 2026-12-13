@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { age, displayLicense, downloadsLabel, fundingLinks, ranking, shortVersion } from '../extension/format.js'
+import { age, displayLicense, downloadsLabel, fundingLinks, pageUrl, ranking, repoUrl, shortVersion } from '../extension/format.js'
 
 test('licenses hide placeholders and only suppress an already displayed match', () => {
   for (const value of ['OTHER', 'noassertion', ' Unknown ', '', null]) {
@@ -44,4 +44,11 @@ test('download labels use plain periods and omit redundant totals', () => {
   assert.equal(downloadsLabel('last_7_days'), 'Downloads last 7 days')
   assert.equal(downloadsLabel('total'), 'Downloads')
   assert.equal(downloadsLabel(null), 'Downloads')
+})
+
+test('repository dependencies use the HTML page and raw API links are suppressed', () => {
+  const url = repoUrl({ host: 'GitHub', full_name: 'git-pkgs/proxy' }) + '/dependencies'
+  assert.equal(pageUrl(url), 'https://repos.ecosyste.ms/hosts/GitHub/repositories/git-pkgs%2Fproxy/dependencies')
+  assert.equal(pageUrl('https://repos.ecosyste.ms/api/v1/hosts/GitHub/repositories/git-pkgs%2Fproxy/sbom'), undefined)
+  assert.equal(pageUrl('https://api.github.com/users/example'), undefined)
 })

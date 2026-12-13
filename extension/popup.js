@@ -1,4 +1,4 @@
-import { age, displayLicense, downloadsLabel, fundingLinks, ranking, shortVersion } from './format.js'
+import { age, displayLicense, downloadsLabel, fundingLinks, pageUrl, ranking, repoUrl, shortVersion } from './format.js'
 
 const main = document.querySelector('main')
 const numbers = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
@@ -13,7 +13,7 @@ function add(parent, tag, text, className) {
 }
 
 function link(parent, name, url) {
-  if (!URL.canParse(url) || new URL(url).protocol !== 'https:') return add(parent, 'span', name)
+  if (!pageUrl(url)) return add(parent, 'span', name)
   const a = add(parent, 'a', name)
   a.href = url
   a.target = '_blank'
@@ -110,7 +110,7 @@ function dependents(pkg) {
 
 function packageRow(section, pkg) {
   const row = add(section, 'div', null, 'package')
-  link(row, pkg.name, pkg.registry_url || packageUrl(pkg))
+  link(row, pkg.name, pageUrl(pkg.registry_url) || packageUrl(pkg))
   const info = add(row, 'small', null, 'inline')
   add(info, 'span', pkg.registry)
   version(info, pkg.latest_release_number)
@@ -156,7 +156,7 @@ function repository(repo, primary, packageLicense) {
   const title = add(section, 'div', null, primary ? '' : 'title')
   details(title, [repo.host, repo.fork && 'Fork'])
   if (repo.archived) badge(title, 'Archived', 'warning')
-  const url = 'https://repos.ecosyste.ms/hosts/' + encodeURIComponent(repo.host) + '/repositories/' + encodeURIComponent(repo.full_name)
+  const url = repoUrl(repo)
   link(add(title, primary ? 'h1' : 'h2'), repo.full_name, primary && repo.host ? url : repo.html_url)
   if (primary) description(section, repo.description)
   metrics(section, [['Stars', repo.stargazers_count], ['Forks', repo.forks_count], ['Open issues', repo.open_issues_count]])
