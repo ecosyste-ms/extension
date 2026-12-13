@@ -1,0 +1,240 @@
+import { age, displayLicense, downloadsLabel, fundingLinks, ranking, shortVersion } from './format.js'
+
+const main = document.querySelector('main')
+const numbers = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+function add(parent, tag, text, className) {
+  const node = document.createElement(tag)
+  if (text != null) node.textContent = text
+  if (className) node.className = className
+  parent.append(node)
+  return node
+}
+
+function link(parent, name, url) {
+  if (!URL.canParse(url) || new URL(url).protocol !== 'https:') return add(parent, 'span', name)
+  const a = add(parent, 'a', name)
+  a.href = url
+  a.target = '_blank'
+  a.rel = 'noreferrer'
+  return a
+}
+
+function metrics(parent, values) {
+  const list = add(parent, 'dl')
+  for (const [label, value, url] of values) {
+    if (value == null) continue
+    const item = add(list, 'div')
+    add(item, 'dt', label)
+    const count = add(item, 'dd')
+    count.title = value.toLocaleString()
+    if (url) link(count, numbers.format(value), url)
+    else count.textContent = numbers.format(value)
+  }
+}
+
+function details(parent, parts) {
+  const text = parts.filter(Boolean).join(' · ')
+  if (text) add(parent, 'small', text)
+}
+
+function description(parent, text) {
+  if (!text) return
+  const paragraph = add(parent, 'p')
+  let start = 0
+  for (const match of text.matchAll(/(?<!!)\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g)) {
+    paragraph.append(text.slice(start, match.index))
+    link(paragraph, match[1], match[2])
+    start = match.index + match[0].length
+  }
+  paragraph.append(text.slice(start))
+}
+
+function date(label, iso) {
+  if (Number.isFinite(Date.parse(iso))) return label + ' ' + dates.format(new Date(iso))
+}
+
+function version(parent, value) {
+  if (value) add(parent, 'span', shortVersion(value), 'version').title = value
+}
+
+function badge(parent, text, style = '') {
+  return add(parent, 'span', text, 'badge ' + style)
+}
+
+function highlights(parent, pkg) {
+  const badges = add(parent, 'div', null, 'badges')
+  if (pkg.status && pkg.status !== 'active') badge(badges, pkg.status, 'warning')
+  if (pkg.critical) {
+    badge(badges, 'Critical', 'critical').title = 'High share of registry downloads or dependent repositories'
+    if (pkg.maintainers?.length === 1) badge(badges, 'Sole maintainer', 'warning')
+  }
+  const rank = ranking(pkg.rank)
+  if (rank) badge(badges, rank).title = 'Overall ranking on ' + pkg.registry
+}
+
+function maintainers(parent, pkg, collapsed) {
+  const people = pkg.maintainers ?? []
+  if (!people.length) return
+  const container = add(parent, collapsed ? 'details' : 'div', null, 'maintainers')
+  add(container, collapsed ? 'summary' : 'small', people.length === 1 ? 'Maintainer' : 'Maintainers')
+  const list = add(container, 'div', null, 'people')
+  function show(expanded) {
+    list.replaceChildren()
+    for (const person of expanded ? people : people.slice(0, 3)) {
+      link(list, person.login || person.name || 'Profile', person.html_url)
+    }
+    if (people.length > 3) {
+      const toggle = add(list, 'button', expanded ? 'Show less' : '+' + (people.length - 3) + ' more')
+      toggle.setAttribute('aria-expanded', String(expanded))
+      toggle.onclick = () => {
+        show(!expanded)
+        list.querySelector('button').focus()
+      }
+    }
+  }
+  show(false)
+}
+
+function packageUrl(pkg) {
+  return 'https://packages.ecosyste.ms/registries/' + encodeURIComponent(pkg.registry) + '/packages/' + encodeURIComponent(pkg.name)
+}
+
+function dependents(pkg) {
+  return [
+    ['Dependent packages', pkg.dependent_packages_count, packageUrl(pkg) + '/dependent_packages'],
+    ['Dependent repos', pkg.dependent_repos_count, pkg.usage_url],
+  ]
+}
+
+function packageRow(section, pkg) {
+  const row = add(section, 'div', null, 'package')
+  link(row, pkg.name, pkg.registry_url || packageUrl(pkg))
+  const info = add(row, 'small', null, 'inline')
+  add(info, 'span', pkg.registry)
+  version(info, pkg.latest_release_number)
+  highlights(row, pkg)
+  const counts = add(row, 'div', null, 'counts')
+  for (const [label, count, url] of dependents(pkg)) {
+    if (!count) continue
+    const text = label === 'Dependent packages' ? 'packages' : 'repos'
+    link(counts, numbers.format(count) + ' ' + (count === 1 ? text.slice(0, -1) : text), url).title = label + ' · ' + count.toLocaleString()
+  }
+  if (counts.childElementCount) counts.prepend('Used by')
+  maintainers(row, pkg, true)
+}
+
+function packageInfo(pkg, license) {
+  const section = add(main, 'section')
+  details(section, [pkg.registry])
+  const title = add(section, 'div', null, 'title')
+  link(add(title, 'h1'), pkg.name, packageUrl(pkg))
+  highlights(title, pkg)
+  description(section, pkg.description)
+  const info = add(section, 'small', null, 'inline')
+  version(info, pkg.latest_release_number)
+  const released = date('Released', pkg.latest_release_published_at)
+  if (released) add(info, 'span', released)
+  details(section, [date('First published', pkg.first_release_published_at), license])
+  metrics(section, [[downloadsLabel(pkg.downloads_period), pkg.downloads], ...dependents(pkg)])
+  maintainers(section, pkg, false)
+}
+
+async function releaseInfo(parent, repo, url) {
+  const { host, full_name } = repo
+  const release = await browser.runtime.sendMessage({ release: { host, full_name } })
+  if (!release) return
+  const line = add(parent, 'div', null, 'inline release')
+  link(line, 'Last release', url + '/releases')
+  version(line, release.tag_name)
+  details(line, [date('', release.published_at)])
+}
+
+function repository(repo, primary, packageLicense) {
+  const section = add(main, 'section')
+  const title = add(section, 'div', null, primary ? '' : 'title')
+  details(title, [repo.host, repo.fork && 'Fork'])
+  if (repo.archived) badge(title, 'Archived', 'warning')
+  const url = 'https://repos.ecosyste.ms/hosts/' + encodeURIComponent(repo.host) + '/repositories/' + encodeURIComponent(repo.full_name)
+  link(add(title, primary ? 'h1' : 'h2'), repo.full_name, primary && repo.host ? url : repo.html_url)
+  if (primary) description(section, repo.description)
+  metrics(section, [['Stars', repo.stargazers_count], ['Forks', repo.forks_count], ['Open issues', repo.open_issues_count]])
+  details(section, [repo.language, displayLicense(repo.license, packageLicense)?.toUpperCase()])
+  const committers = repo.committers == null ? null : repo.committers.toLocaleString() + (repo.committers === 1 ? ' committer' : ' committers')
+  details(section, [date('Pushed', repo.pushed_at), committers])
+  if (primary && repo.host) releaseInfo(section, repo, url).catch(console.warn)
+}
+
+function funding(records) {
+  const links = fundingLinks(records)
+  if (!links.length) return
+  const section = add(main, 'section')
+  add(section, 'small', 'Support this project')
+  const list = add(section, 'div', null, 'funding')
+  for (const { href, label, icon } of links) {
+    const a = link(list, label, href)
+    a.title = href
+    if (icon) {
+      const img = new Image(14, 14)
+      img.alt = ''
+      img.src = icon + '.svg'
+      a.prepend(img)
+    }
+  }
+}
+
+function synced(iso) {
+  const relative = age(iso)
+  if (!relative) return
+  const footer = add(main, 'footer')
+  const time = add(add(footer, 'small', 'Synced '), 'time', relative)
+  time.dateTime = iso
+  time.title = new Date(iso).toLocaleString()
+}
+
+function render(target, summary) {
+  const { repo, packages, more, errors } = summary
+  const pkg = target.registry && packages[0]
+  const packageLicense = displayLicense(pkg?.licenses)
+  if (pkg) packageInfo(pkg, packageLicense)
+  if (repo) repository(repo, !!target.repository, packageLicense)
+  if (target.repository && packages.length) {
+    const section = add(main, 'section')
+    add(section, 'small', more ? 'Top packages by dependents' : 'Packages')
+    for (const pkg of packages) packageRow(section, pkg)
+  }
+  funding([repo, ...packages])
+  if (errors.length) {
+    add(main, 'p', errors.length === 2 ? 'Project data unavailable.' : errors[0] + ' data unavailable.')
+    button('Retry', target)
+  } else if (!repo && !packages.length) {
+    add(main, 'p', 'No data for this project on ecosyste.ms yet.')
+  }
+  synced(target.repository ? repo?.last_synced_at : packages[0]?.last_synced_at)
+}
+
+function button(label, target) {
+  add(main, 'button', label).onclick = () => load(target)
+}
+
+async function load(lookup) {
+  main.textContent = 'Looking up this page…'
+  try {
+    const { target, summary } = await browser.runtime.sendMessage({ lookup: JSON.stringify(lookup) })
+    main.replaceChildren()
+    if (summary) render(target, summary)
+    else if (target) {
+      add(main, 'h2', target.repository || target.registry + ' / ' + target.name)
+      add(main, 'p', 'This project may be private. Looking it up shares its name with ecosyste.ms.')
+      button('Look up once', target)
+    } else {
+      add(main, 'p', 'Open a repository or package page to see its summary.')
+    }
+  } catch {
+    main.textContent = 'Couldn’t load project data. '
+    button('Retry', lookup)
+  }
+}
+
+load()

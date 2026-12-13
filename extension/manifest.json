@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "ecosyste.ms",
+  "version": "0.1.0",
+  "description": "View repository activity and package releases for the current project.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "extension@ecosyste.ms",
+      "data_collection_permissions": {
+        "required": [
+          "browsingActivity"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "tabs",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://repos.ecosyste.ms/*",
+    "https://packages.ecosyste.ms/*",
+    "https://github.com/*",
+    "https://gitlab.com/*",
+    "https://codeberg.org/*",
+    "https://api.bitbucket.org/*",
+    "https://registry.npmjs.org/*",
+    "https://hub.docker.com/*"
+  ],
+  "incognito": "not_allowed",
+  "background": {
+    "scripts": [
+      "background.js"
+    ],
+    "type": "module"
+  },
+  "icons": {
+    "48": "ecosystems-mark.svg",
+    "96": "ecosystems-mark.svg"
+  },
+  "action": {
+    "default_title": "ecosyste.ms",
+    "default_popup": "popup.html",
+    "default_icon": "inactive.svg"
+  }
+}

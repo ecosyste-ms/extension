@@ -1,0 +1,170 @@
+import { directory, identify } from './sites.js'
+
+const repos = 'https://repos.ecosyste.ms/api/v1/'
+const packages = 'https://packages.ecosyste.ms/api/v1/'
+const day = 86400000
+const quarterHour = 900000
+
+function pick(row, fields) {
+  return Object.fromEntries(fields.split(' ').map(field => [field, row[field]]))
+}
+
+function compactPackage(pkg) {
+  return {
+    ...pick(pkg, 'name registry_url repository_url licenses status critical funding_links last_synced_at'),
+    ...pick(pkg, 'latest_release_number latest_release_published_at first_release_published_at'),
+    ...pick(pkg, 'downloads downloads_period dependent_packages_count dependent_repos_count usage_url'),
+    rank: pkg.rankings?.average,
+    maintainers: (pkg.maintainers ?? []).map(person => pick(person, 'login name html_url')),
+    description: pkg.description?.slice(0, 400),
+    registry: pkg.registry?.name,
+  }
+}
+
+export function service(storage, version) {
+  const userAgent = 'ecosyste.ms Firefox extension/' + version
+
+  async function request(url) {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': userAgent },
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000),
+    })
+    if (response.status === 404) return null
+    if (!response.ok) throw new Error('HTTP ' + response.status)
+    return { data: await response.json(), headers: response.headers }
+  }
+
+  async function list(url, fields) {
+    const rows = []
+    let page = 1
+    while (true) {
+      const result = await request(url + '?per_page=1000&page=' + page)
+      if (!Array.isArray(result?.data)) throw new Error('Missing directory')
+      for (const row of result.data) rows.push(pick(row, fields))
+      if (page >= Number(result.headers.get('total-pages') || 1)) return rows
+      page++
+    }
+  }
+
+  let sites
+  let refreshAt = 0
+  const pending = new Map()
+
+  function once(key, load) {
+    if (!pending.has(key)) pending.set(key, load().finally(() => pending.delete(key)))
+    return pending.get(key)
+  }
+
+  async function getSites() {
+    if (sites && Date.now() < refreshAt) return sites
+    return once('directory', async () => {
+      let { catalog } = await storage.local.get('catalog')
+      try {
+        if (!catalog || Date.now() >= catalog.expires) {
+          const [hosts, registries] = await Promise.all([
+            list(repos + 'hosts', 'url kind'),
+            list(packages + 'registries', 'name url ecosystem default'),
+          ])
+          catalog = { hosts, registries, expires: Date.now() + day }
+          await storage.local.set({ catalog })
+        }
+        refreshAt = catalog.expires
+      } catch (error) {
+        if (!catalog) throw error
+        refreshAt = Date.now() + quarterHour
+      }
+      sites = directory(catalog.hosts, catalog.registries)
+      return sites
+    })
+  }
+
+  function cached(key, load, lifetime = quarterHour) {
+    return once(key, async () => {
+      const entry = (await storage.session.get(key))[key]
+      if (entry && entry.expires > Date.now()) return entry.value
+      const value = await load()
+      const entries = Object.entries(await storage.session.get(null))
+      const oldest = entries.sort((a, b) => a[1].expires - b[1].expires)
+      const expired = oldest.filter(([, item], i) => item.expires <= Date.now() || i <= entries.length - 100)
+      if (expired.length) await storage.session.remove(expired.map(([id]) => id))
+      await storage.session.set({ [key]: { value, expires: Date.now() + lifetime } })
+      return value
+    })
+  }
+
+  function packageRecord(data) {
+    const pkg = compactPackage(data)
+    const cooldown = Number.isFinite(pkg.rank) && pkg.rank < 1 ? day / 2 : day
+    if (pkg.registry && pkg.name && Date.now() - Date.parse(pkg.last_synced_at) >= cooldown) {
+      const url = packages + 'registries/' + encodeURIComponent(pkg.registry) + '/packages/' + encodeURIComponent(pkg.name) + '/ping'
+      cached('ping:' + url, async () => {
+        await request(url)
+        return true
+      }, cooldown).catch(console.warn)
+    }
+    return pkg
+  }
+
+  function latestRelease(host, name) {
+    const url = repos + 'hosts/' + encodeURIComponent(host) + '/repositories/' + encodeURIComponent(name) + '/releases?per_page=1'
+    return cached(url, async () => {
+      const release = (await request(url))?.data[0]
+      return release?.published_at && !release.draft ? pick(release, 'tag_name published_at') : null
+    })
+  }
+
+  function repository(url) {
+    return cached('repo:' + url, async () => {
+      const result = await request(repos + 'repositories/lookup?' + new URLSearchParams({ url }))
+      if (!result) return null
+      const repo = result.data
+      return {
+        ...pick(repo, 'full_name html_url language license stargazers_count forks_count open_issues_count pushed_at archived fork'),
+        ...pick(repo, 'last_synced_at funding_links'),
+        committers: repo.commit_stats?.total_committers,
+        description: repo.description?.slice(0, 400),
+        host: repo.host?.name,
+      }
+    })
+  }
+
+  function related(url) {
+    return cached('related:' + url, async () => {
+      const params = new URLSearchParams({ repository_url: url, sort: 'dependent_packages_count', per_page: 6 })
+      let firstPage
+      const remaining = []
+      for (let page = 1; remaining.length < 6; page++) {
+        if (page > 1) params.set('page', page)
+        const result = await request(packages + 'packages/lookup?' + params)
+        const batch = result?.data ?? []
+        firstPage ??= batch
+        remaining.push(...batch.filter(pkg => pkg.status !== 'removed'))
+        if (!batch.length || !result.headers.get('link')?.includes('rel="next"')) break
+      }
+      const rows = remaining.length > 1 ? remaining : firstPage
+      return { packages: rows.slice(0, 5).map(packageRecord), more: rows.length > 5 }
+    })
+  }
+
+  async function summary(target) {
+    const errors = []
+    const failed = source => () => { errors.push(source); return null }
+    if (target.repository) {
+      const [repo, matches] = await Promise.all([
+        repository(target.repository).catch(failed('Repository')),
+        related(target.repository).catch(failed('Package')),
+      ])
+      return { repo, packages: [], ...matches, errors }
+    }
+    const { registry, name } = target
+    const pkg = await cached(JSON.stringify(target), async () => {
+      const result = await request(packages + 'registries/' + encodeURIComponent(registry) + '/lookup?' + new URLSearchParams({ name }))
+      return result?.data[0] ? packageRecord(result.data[0]) : null
+    }).catch(failed('Package'))
+    const source = identify(pkg?.repository_url, await getSites())
+    const repo = source?.repository ? await repository(source.repository).catch(failed('Repository')) : null
+    return { repo, packages: pkg ? [pkg] : [], errors }
+  }
+
+  return { getSites, summary, latestRelease }
+}
