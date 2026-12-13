@@ -159,3 +159,15 @@ main:has(.tabs) {
 [role="tabpanel"] > section:first-child > dl:first-child { margin-top: 0; }
 .advisory-history { margin-top: 8px; }
 .advisory small { display: block; }
+
+.backlog {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.backlog th, .backlog td { padding: 3px 0; }
+.backlog th:first-child { text-align: left; }
+.backlog th[scope="row"] { font-weight: 400; color: var(--muted); }
+.backlog tr + tr { border-top: 1px solid var(--line); }

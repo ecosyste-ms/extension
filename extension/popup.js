@@ -264,6 +264,47 @@ async function load(lookup) {
   }
 }
 
+function closeTime(seconds) {
+  if (!Number.isFinite(seconds)) return
+  if (seconds < 3600) return Math.max(1, Math.round(seconds / 60)) + 'm'
+  if (seconds < 86400) return Math.round(seconds / 3600) + 'h'
+  return Math.round(seconds / 86400) + 'd'
+}
+
+function showIssues(parent, repo, stats) {
+  parent.replaceChildren()
+  if (!stats) return
+  const columns = []
+  if (repo.has_issues !== false && stats.issues) columns.push(['Issues', stats.issues])
+  if (repo.pull_requests_enabled !== false && stats.prs) columns.push(['PRs', stats.prs])
+  metrics(parent, [['Active maintainers', stats.active],
+    ['PRs merged in past year', repo.pull_requests_enabled === false ? null : stats.merged]])
+  const table = add(parent, 'table', null, 'backlog')
+  const header = add(table, 'tr')
+  add(header, 'th', 'Backlog')
+  for (const [name] of columns) add(header, 'th', name).scope = 'col'
+  function row(label, values) {
+    if (values.every(value => value == null)) return
+    const line = add(table, 'tr')
+    add(line, 'th', label).scope = 'row'
+    for (const value of values) add(line, 'td', value ?? '–')
+  }
+  row('Open', columns.map(([, data]) => data.open?.toLocaleString()))
+  row('Open over a year', columns.map(([, data]) => data.older == null ? null : Math.round(data.older / data.open * 100) + '%'))
+  row('Avg. close time (past year)', columns.map(([, data]) => closeTime(data.closeSeconds)))
+  if (table.rows.length === 1) table.remove()
+}
+
+async function issueActivity(section, repo, fallback) {
+  if (repo.has_issues === false && repo.pull_requests_enabled === false) return
+  const parent = add(section, 'div')
+  if (fallback) showIssues(parent, repo, fallback)
+  else add(parent, 'small', 'Loading issue and PR activity…')
+  if (!repo.html_url) return showIssues(parent, repo, fallback)
+  const stats = await browser.runtime.sendMessage({ issues: repo.html_url }).catch(() => null)
+  showIssues(parent, repo, stats ?? fallback)
+}
+
 async function activity(panel, repo, pkg, packages) {
   if (repo) {
     const section = add(panel, 'section')
@@ -273,15 +314,7 @@ async function activity(panel, repo, pkg, packages) {
       details(section, [Math.round(share * 100) + '% of commits by the top committer'])
     }
     details(section, [date('Last push', repo.pushed_at)])
-    const stats = packages.find(item => item.activity)?.activity
-    if (stats) {
-      const { active, merged, closeSeconds } = stats
-      metrics(section, [['Active maintainers', active], ['PRs merged in past year', merged]])
-      if (Number.isFinite(closeSeconds)) {
-        const duration = closeSeconds < 86400 ? Math.round(closeSeconds / 3600) + 'h' : Math.round(closeSeconds / 86400) + 'd'
-        details(section, ['Average PR close time (past year)', duration])
-      }
-    }
+    issueActivity(section, repo, packages.find(item => item.activity)?.activity)
   }
   const section = add(panel, 'section')
   add(section, 'h2', pkg ? 'Package versions' : 'Releases')

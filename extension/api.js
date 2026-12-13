@@ -10,17 +10,33 @@ function pick(row, fields) {
   return Object.fromEntries(fields.split(' ').map(field => [field, row[field]]))
 }
 
+function issueStats(data) {
+  if (!data) return null
+  function counts(kind) {
+    const total = data[kind + 's_count']
+    const closed = data[kind + 's_closed_count']
+    const recent = data['past_year_' + kind + 's_count']
+    const recentClosed = data['past_year_' + kind + 's_closed_count']
+    const open = Number.isInteger(total) && Number.isInteger(closed) && total >= closed ? total - closed : null
+    const recentOpen = Number.isInteger(recent) && Number.isInteger(recentClosed) ? recent - recentClosed : null
+    const older = open > 0 && recentOpen != null && recentOpen >= 0 && recentOpen <= open ? open - recentOpen : null
+    return { open, older, closeSeconds: data['past_year_avg_time_to_close_' + kind] }
+  }
+  return {
+    active: data.active_maintainers?.length,
+    merged: data.past_year_merged_pull_requests_count,
+    issues: counts('issue'),
+    prs: counts('pull_request'),
+  }
+}
+
 function compactPackage(pkg) {
   return {
     ...pick(pkg, 'name ecosystem registry_url repository_url licenses status critical funding_links last_synced_at'),
     ...pick(pkg, 'latest_release_number latest_release_published_at first_release_published_at'),
     ...pick(pkg, 'downloads downloads_period dependent_packages_count dependent_repos_count usage_url'),
     versions: pkg.versions_count,
-    activity: pkg.issue_metadata && {
-      active: pkg.issue_metadata.active_maintainers?.length,
-      merged: pkg.issue_metadata.past_year_merged_pull_requests_count,
-      closeSeconds: pkg.issue_metadata.past_year_avg_time_to_close_pull_request,
-    },
+    activity: issueStats(pkg.issue_metadata),
     rank: pkg.rankings?.average,
     maintainers: (pkg.maintainers ?? []).map(person => pick(person, 'login name html_url')),
     description: pkg.description?.slice(0, 400),
@@ -129,9 +145,10 @@ export function service(storage, version) {
       if (!result) return null
       const repo = result.data
       return {
-        ...pick(repo, 'full_name html_url language license stargazers_count forks_count pushed_at archived fork'),
+        ...pick(repo, 'full_name language license stargazers_count forks_count pushed_at archived fork'),
+        html_url: repo.html_url || url,
         open_issues_count: repo.has_issues === false ? null : repo.open_issues_count,
-        ...pick(repo, 'last_synced_at funding_links'),
+        ...pick(repo, 'last_synced_at funding_links has_issues pull_requests_enabled'),
         commits: repo.commit_stats?.total_commits,
         distribution: repo.commit_stats?.dds,
         score: repo.scorecard?.data?.score,
@@ -190,6 +207,14 @@ export function service(storage, version) {
     return packages + 'registries/' + encodeURIComponent(registry) + '/packages/' + encodeURIComponent(name) + '/versions'
   }
 
+  function issues(repository) {
+    const url = 'https://issues.ecosyste.ms/api/v1/repositories/lookup?' + new URLSearchParams({ url: repository })
+    return cached(url, async () => {
+      const data = (await request(url))?.data
+      return data?.last_synced_at ? issueStats(data) : null
+    })
+  }
+
   function history({ registry, name, host }) {
     const path = registry ? versionPath(registry, name)
       : repos + 'hosts/' + encodeURIComponent(host) + '/repositories/' + encodeURIComponent(name) + '/releases'
@@ -240,5 +265,5 @@ export function service(storage, version) {
     })
   }
 
-  return { getSites, summary, latestRelease, history, advisories, dependencies }
+  return { getSites, summary, latestRelease, issues, history, advisories, dependencies }
 }

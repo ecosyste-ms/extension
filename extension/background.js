@@ -42,6 +42,7 @@ browser.tabs.onRemoved.addListener(id => tabs.delete(id))
 
 browser.runtime.onMessage.addListener(async message => {
   if (message.release) return api.latestRelease(message.release.host, message.release.full_name)
+  if (message.issues) return api.issues(message.issues)
   if (message.history) return api.history(message.history)
   if (message.advisories) return api.advisories(message.advisories)
   if (message.dependencies) return api.dependencies(message.dependencies)

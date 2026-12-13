@@ -472,3 +472,52 @@ test('ecosyste.ms supports catalog-only registries and named hosts, excluding di
     assert.equal(identify(url, catalog), undefined)
   }
 })
+
+test('issue activity loads on demand and caches the open backlog by repository', async t => {
+  const storage = { session: area() }
+  const api = service(storage)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.startsWith('https://repos.ecosyste.ms/')) return Response.json({ full_name: 'rails/rails', html_url: root })
+    if (url.includes('/packages/lookup')) return Response.json([{ name: 'rails', issue_metadata: {
+      issues_count: 10, issues_closed_count: 6, past_year_issues_count: 5, past_year_issues_closed_count: 3,
+    } }])
+    calls.push(url)
+    assert.equal(options.credentials, 'omit')
+    return Response.json({
+      last_synced_at: new Date().toISOString(),
+      issues_count: 18765, issues_closed_count: 18277, past_year_issues_count: 406, past_year_issues_closed_count: 333,
+      pull_requests_count: 40439, pull_requests_closed_count: 39113,
+      past_year_pull_requests_count: 3247, past_year_pull_requests_closed_count: 2640,
+      past_year_avg_time_to_close_issue: 2796033, past_year_avg_time_to_close_pull_request: 891846,
+    })
+  })
+  const summary = await api.summary({ repository: root })
+  assert.equal(summary.packages[0].activity.issues.older, 2)
+  assert.deepEqual(calls, [])
+  const repo = summary.repo.html_url
+  const [stats, second] = await Promise.all([api.issues(repo), api.issues(repo)])
+  assert.deepEqual(stats.issues, { open: 488, older: 415, closeSeconds: 2796033 })
+  assert.deepEqual(stats.prs, { open: 1326, older: 719, closeSeconds: 891846 })
+  assert.deepEqual(second, stats)
+  assert.deepEqual(await service(storage).issues(repo), stats)
+  assert.deepEqual(calls, ['https://issues.ecosyste.ms/api/v1/repositories/lookup?url=https%3A%2F%2Fgithub.com%2Frails%2Frails'])
+})
+
+test('missing and inconsistent issue data do not produce misleading backlog percentages', async t => {
+  const api = service({ session: area() })
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('missing')) return new Response(null, { status: 404 })
+    return Response.json({
+      last_synced_at: new Date().toISOString(),
+      issues_count: 3, issues_closed_count: 3, past_year_issues_count: 0, past_year_issues_closed_count: 0,
+      pull_requests_count: 4, pull_requests_closed_count: 3,
+      past_year_pull_requests_count: 3, past_year_pull_requests_closed_count: 0,
+    })
+  })
+  assert.equal(await api.issues('https://github.com/org/missing'), null)
+  const stats = await api.issues('https://github.com/org/project')
+  assert.equal(stats.issues.open, 0)
+  assert.equal(stats.issues.older, null)
+  assert.equal(stats.prs.older, null)
+})
