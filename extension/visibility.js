@@ -31,6 +31,8 @@ function githubPublic(name) {
 
 export async function isPublic(tab, target) {
   if (!tab.url.startsWith('https://')) return false
+  const origin = new URL(tab.url).origin
+  if (origin === 'https://repos.ecosyste.ms' || origin === 'https://packages.ecosyste.ms') return true
   const { registry, name, repository } = target
   if (registry) {
     if (registry === 'npmjs.org') {

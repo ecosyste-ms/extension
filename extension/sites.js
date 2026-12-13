@@ -33,9 +33,11 @@ function domain(host) {
 export function directory(hosts, registries) {
   const forges = new Map()
   const packages = new Map()
-  for (const { url, kind } of hosts) {
+  const hostNames = new Map()
+  for (const { name, url, kind } of hosts) {
     if (!URL.canParse(url)) continue
     const site = new URL(url)
+    if (name) hostNames.set(name.toLowerCase(), site.origin)
     forges.set(domain(site.host), { kind, origin: site.origin })
   }
   for (const { name, url, ecosystem, default: primary } of registries) {
@@ -45,7 +47,7 @@ export function directory(hosts, registries) {
       if (primary || !packages.has(domain(host))) packages.set(domain(host), { name, ecosystem })
     }
   }
-  return { forges, packages }
+  return { forges, packages, hostNames, registries: new Set(registries.map(row => row.name)) }
 }
 
 const reserved = new Set([
@@ -55,6 +57,25 @@ const reserved = new Set([
   'security', 'sessions', 'settings', 'sponsors', 'topics', 'users', '-',
 ])
 
+function packagePage(page) {
+  const match = /^\/registries\/([^/]+)\/packages\/(.+?)(?:\/(?:dependent_packages|maintainers|related_packages|advisories|versions(?:\/([^/]+))?))?\/?$/.exec(page.pathname)
+  if (!match || match[2] === 'recent_versions_data') return
+  const registry = decodeURIComponent(match[1])
+  const name = decodeURIComponent(match[2])
+  const version = match[3] && decodeURIComponent(match[3])
+  return { registry, name, version }
+}
+
+function repoPage(page, sites) {
+  const match = /^\/hosts\/([^/]+)\/repositories\/(.+?)(?:\/(?:dependencies|releases|readme|funding|scorecard))?\/?$/.exec(page.pathname)
+  if (!match) return
+  const host = decodeURIComponent(match[1]).toLowerCase()
+  const origin = sites.hostNames.get(host) || sites.forges.get(host === 'github' ? 'github.com' : host)?.origin
+  const path = decodeURIComponent(match[2]).split('/')
+  if (!origin || path.length < 2 || path.some(part => !part || part === '.' || part === '..' || /[?#\\]/.test(part))) return
+  return { repository: origin + '/' + path.map(encodeURIComponent).join('/') }
+}
+
 export function identify(url, sites) {
   if (!URL.canParse(url)) return
   const page = new URL(url)
@@ -62,6 +83,12 @@ export function identify(url, sites) {
   const host = domain(page.host)
   let path
   try {
+    if (page.origin === 'https://repos.ecosyste.ms') return repoPage(page, sites)
+    if (page.origin === 'https://packages.ecosyste.ms') {
+      const pkg = packagePage(page)
+      if (pkg && sites.registries.has(pkg.registry)) return { registry: pkg.registry, name: pkg.name }
+      return
+    }
     path = decodeURIComponent(page.pathname.slice(1)).replace(/\/+$/, '')
   } catch {
     return
@@ -96,6 +123,7 @@ export function identify(url, sites) {
 
 export function viewedVersion(url, registry) {
   const page = new URL(url)
+  if (page.origin === 'https://packages.ecosyste.ms') return packagePage(page)?.version
   const path = page.pathname
   const patterns = {
     'npmjs.org': /^\/package\/(?:@[^/]+\/)?[^/]+\/v\/([^/]+)/,

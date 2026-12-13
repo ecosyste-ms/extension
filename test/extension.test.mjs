@@ -439,3 +439,36 @@ test('repository summaries hide disabled issues but preserve a genuine zero', as
     assert.equal(repo.open_issues_count, enabled === false ? null : 0)
   }
 })
+
+test('ecosyste.ms project pages share upstream targets and need no external visibility probe', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected visibility check') })
+  const repo = 'https://repos.ecosyste.ms/hosts/GitHub/repositories/rails%2Frails'
+  const pkg = 'https://packages.ecosyste.ms/registries/npmjs.org/packages/%40org%2Ftool'
+  for (const [url, source] of [
+    [repo, root], [repo + '/dependencies?sha=v1', root],
+    [repo.replace('%2F', '/') + '/releases', root],
+    [pkg + '/dependent_packages', 'https://www.npmjs.com/package/@org/tool'],
+    [pkg + '/versions/1.0.0?ignored=1', 'https://www.npmjs.com/package/@org/tool'],
+  ]) {
+    const target = identify(url, sites)
+    assert.deepEqual(target, identify(source, sites))
+    assert.equal(await isPublic({ url }, target), true)
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(viewedVersion(pkg + '/versions/1.0.0%2Bbuild#files', 'npmjs.org'), '1.0.0+build')
+  assert.equal(viewedVersion(pkg + '/versions', 'npmjs.org'), undefined)
+})
+
+test('ecosyste.ms supports catalog-only registries and named hosts, excluding directory and API pages', () => {
+  const catalog = directory([{ name: 'Example', url: 'https://git.example.org', kind: 'gitlab' }],
+    [{ name: 'freebsd-14-amd64', ecosystem: 'freebsd' }])
+  const repo = 'https://repos.ecosyste.ms/hosts/Example/repositories'
+  const pkg = 'https://packages.ecosyste.ms/registries/freebsd-14-amd64/packages'
+  assert.deepEqual(identify(repo + '/org%2Fteam%2Fapp/scorecard', catalog), { repository: 'https://git.example.org/org/team/app' })
+  assert.deepEqual(identify(pkg + '/git-proxy', catalog), { registry: 'freebsd-14-amd64', name: 'git-proxy' })
+  for (const url of [repo, pkg, pkg + '/', pkg + '/recent_versions_data', pkg + '/%ff',
+    repo.replace('/hosts/', '/api/v1/hosts/') + '/org%2Fapp', pkg.replace('.ms/', '.ms.example/') + '/foo',
+    pkg.replace('freebsd-14-amd64', 'unknown') + '/foo', repo.replace('Example', 'unknown') + '/org%2Fapp']) {
+    assert.equal(identify(url, catalog), undefined)
+  }
+})

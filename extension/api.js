@@ -69,7 +69,7 @@ export function service(storage, version) {
       try {
         if (!catalog || Date.now() >= catalog.expires) {
           const [hosts, registries] = await Promise.all([
-            list(repos + 'hosts', 'url kind'),
+            list(repos + 'hosts', 'name url kind'),
             list(packages + 'registries', 'name url ecosystem default'),
           ])
           catalog = { hosts, registries, expires: Date.now() + day }
