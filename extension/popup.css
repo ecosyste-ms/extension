@@ -110,3 +110,14 @@ dl div { display: flex; flex-direction: column; justify-content: space-between; 
 .version { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .version:not(:first-child)::before, .version + span::before { content: '· '; }
 .counts { margin-top: 3px; }
+
+.history {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  padding-block: 5px;
+}
+.history small { flex-shrink: 0; }
+.history + .history { border-top: 1px solid var(--line); }

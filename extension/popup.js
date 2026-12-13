@@ -1,4 +1,4 @@
-import { age, displayLicense, downloadsLabel, fundingLinks, pageUrl, ranking, repoUrl, shortVersion } from './format.js'
+import { age, displayLicense, downloadsLabel, fundingLinks, packageGroups, pageUrl, ranking, repoUrl, shortVersion } from './format.js'
 
 const main = document.querySelector('main')
 const numbers = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
@@ -108,6 +108,30 @@ function dependents(pkg) {
   ]
 }
 
+function packageGroup(section, { distro, entries }) {
+  if (entries.length === 1) return packageRow(section, entries[0])
+  const first = entries[0]
+  const row = add(section, 'div', null, 'package')
+  link(row, first.name, pageUrl(first.registry_url) || packageUrl(first))
+  const list = add(row, 'details')
+  const versions = new Set(entries.map(pkg => pkg.latest_release_number))
+  const shared = versions.size === 1 && first.latest_release_number
+  const label = [distro, entries.length + ' registries', shared && shortVersion(shared)]
+  const heading = add(list, 'summary', label.filter(Boolean).join(' · '))
+  if (shared) heading.title = shared
+  for (const pkg of entries) {
+    const line = add(list, 'div', null, 'history')
+    link(line, pkg.registry, packageUrl(pkg))
+    if (!shared) version(line, pkg.latest_release_number)
+    highlights(list, pkg)
+  }
+  const people = new Map()
+  for (const person of entries.flatMap(pkg => pkg.maintainers)) {
+    people.set(person.html_url || person.login || person.name, person)
+  }
+  maintainers(row, { maintainers: [...people.values()] }, true)
+}
+
 function packageRow(section, pkg) {
   const row = add(section, 'div', null, 'package')
   link(row, pkg.name, pageUrl(pkg.registry_url) || packageUrl(pkg))
@@ -202,7 +226,7 @@ function render(target, summary) {
   if (target.repository && packages.length) {
     const section = add(main, 'section')
     add(section, 'small', more ? 'Top packages by dependents' : 'Packages')
-    for (const pkg of packages) packageRow(section, pkg)
+    for (const group of packageGroups(packages)) packageGroup(section, group)
   }
   funding([repo, ...packages])
   if (errors.length) {

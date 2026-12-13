@@ -57,6 +57,23 @@ export function age(iso) {
   return new Intl.RelativeTimeFormat().format(-amount, unit)
 }
 
+const distributions = new Map([
+  ['adelie', 'Adélie'], ['alpine', 'Alpine'], ['debian', 'Debian'], ['freebsd', 'FreeBSD'],
+  ['gentoo', 'Gentoo'], ['guix', 'Guix'], ['ips', 'IPS'], ['nixpkgs', 'Nixpkgs'],
+  ['openbsd', 'OpenBSD'], ['pkgsrc', 'pkgsrc'], ['postmarketos', 'postmarketOS'], ['ubuntu', 'Ubuntu'],
+])
+
+export function packageGroups(packages) {
+  const groups = new Map()
+  for (const pkg of packages) {
+    const distro = distributions.get(pkg.ecosystem)
+    const key = distro && pkg.name ? distro + '/' + pkg.name : pkg
+    if (!groups.has(key)) groups.set(key, { distro, entries: [] })
+    groups.get(key).entries.push(pkg)
+  }
+  return [...groups.values()]
+}
+
 export function pageUrl(value) {
   if (!URL.canParse(value)) return
   const url = new URL(value)

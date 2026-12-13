@@ -336,6 +336,23 @@ test('registry lookup errors do not trigger package pings', async t => {
   assert.equal(request.mock.callCount(), 1)
 })
 
+test('distro variants share a visible place across pages without hiding different ecosystems', async t => {
+  const variant = (ecosystem, name) => ({ name: 'git-proxy', ecosystem, registry: { name } })
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/repositories/lookup')) return new Response(null, { status: 404 })
+    if (new URL(url).searchParams.get('page') === '2') return Response.json([{ name: 'sixth' }])
+    return Response.json([
+      variant('freebsd', 'freebsd-14-amd64'), variant('debian', 'debian-stable'),
+      variant('freebsd', 'freebsd-15-amd64'), variant('maven', 'central'), variant('maven', 'google'),
+      { name: 'another', ecosystem: 'freebsd', registry: { name: 'freebsd-14-amd64' } },
+    ], { headers: { Link: '<next>; rel="next"' } })
+  })
+  const summary = await service({ session: area() }).summary({ repository: root })
+  assert.equal(summary.more, true)
+  assert.deepEqual(summary.packages.map(pkg => pkg.registry),
+    ['freebsd-14-amd64', 'freebsd-15-amd64', 'debian-stable', 'central', 'google', 'freebsd-14-amd64'])
+})
+
 test('repository summaries hide disabled issues but preserve a genuine zero', async t => {
   let enabled
   t.mock.method(globalThis, 'fetch', async url => {

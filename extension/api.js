@@ -1,3 +1,4 @@
+import { packageGroups } from './format.js'
 import { directory, identify } from './sites.js'
 
 const repos = 'https://repos.ecosyste.ms/api/v1/'
@@ -11,7 +12,7 @@ function pick(row, fields) {
 
 function compactPackage(pkg) {
   return {
-    ...pick(pkg, 'name registry_url repository_url licenses status critical funding_links last_synced_at'),
+    ...pick(pkg, 'name ecosystem registry_url repository_url licenses status critical funding_links last_synced_at'),
     ...pick(pkg, 'latest_release_number latest_release_published_at first_release_published_at'),
     ...pick(pkg, 'downloads downloads_period dependent_packages_count dependent_repos_count usage_url'),
     rank: pkg.rankings?.average,
@@ -137,16 +138,19 @@ export function service(storage, version) {
       const params = new URLSearchParams({ repository_url: url, sort: 'dependent_packages_count', per_page: 6 })
       let firstPage
       const remaining = []
-      for (let page = 1; remaining.length < 6; page++) {
+      let groups = []
+      for (let page = 1; groups.length < 6; page++) {
         if (page > 1) params.set('page', page)
         const result = await request(packages + 'packages/lookup?' + params)
         const batch = result?.data ?? []
         firstPage ??= batch
         remaining.push(...batch.filter(pkg => pkg.status !== 'removed'))
+        groups = packageGroups(remaining)
         if (!batch.length || !result.headers.get('link')?.includes('rel="next"')) break
       }
-      const rows = remaining.length > 0 ? remaining : firstPage
-      return { packages: rows.slice(0, 5).map(packageRecord), more: rows.length > 5 }
+      if (!remaining.length) groups = packageGroups(firstPage)
+      const rows = groups.slice(0, 5).flatMap(group => group.entries)
+      return { packages: rows.map(packageRecord), more: groups.length > 5 }
     })
   }
 
