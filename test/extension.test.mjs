@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { directory, identify } from '../extension/sites.js'
+import { directory, identify, viewedVersion } from '../extension/sites.js'
 import { service } from '../extension/api.js'
 import { isPublic } from '../extension/visibility.js'
 
@@ -333,6 +333,25 @@ test('registry lookup errors do not trigger package pings', async t => {
   const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 429 }))
   const result = await api.summary(identify('https://rubygems.org/gems/rails', sites))
   assert.deepEqual(result.errors, ['Package'])
+  assert.equal(request.mock.callCount(), 1)
+})
+
+test('version pages select the viewed release without including query parameters or subpages', () => {
+  assert.equal(viewedVersion('https://rubygems.org/gems/rails/versions/7.0.0?x=1', 'rubygems.org'), '7.0.0')
+  assert.equal(viewedVersion('https://www.npmjs.com/package/@org/pkg/v/1.0.0-beta.1', 'npmjs.org'), '1.0.0-beta.1')
+  assert.equal(viewedVersion('https://pypi.org/project/foo/2.1/#files', 'pypi.org'), '2.1')
+  assert.equal(viewedVersion('https://crates.io/crates/foo/dependencies', 'crates.io'), undefined)
+})
+
+test('history keeps dated releases in descending order and excludes drafts', async t => {
+  const api = service({ session: area() })
+  const request = t.mock.method(globalThis, 'fetch', async url => Response.json([
+    { tag_name: 'v1', published_at: '2026-01-01' }, { tag_name: 'v2', published_at: '2026-02-01', draft: true },
+    { tag_name: 'v3', published_at: '2026-03-01' }, { tag_name: 'v4' },
+  ]))
+  const repo = { host: 'GitHub', name: 'org/project' }
+  assert.deepEqual((await api.history(repo)).map(row => row.name), ['v3', 'v1'])
+  await api.history(repo)
   assert.equal(request.mock.callCount(), 1)
 })
 

@@ -1,5 +1,5 @@
 import { service } from './api.js'
-import { identify } from './sites.js'
+import { identify, viewedVersion } from './sites.js'
 import { isPublic } from './visibility.js'
 
 const api = service(browser.storage, browser.runtime.getManifest().version)
@@ -42,9 +42,10 @@ browser.tabs.onRemoved.addListener(id => tabs.delete(id))
 
 browser.runtime.onMessage.addListener(async message => {
   if (message.release) return api.latestRelease(message.release.host, message.release.full_name)
+  if (message.history) return api.history(message.history)
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
   const { target, visible } = await current(tab)
   if (!target) return {}
   if (!visible && message.lookup !== JSON.stringify(target)) return { target }
-  return { target, summary: await api.summary(target) }
+  return { target, version: viewedVersion(tab.url, target.registry), summary: await api.summary(target) }
 })

@@ -15,6 +15,12 @@ function compactPackage(pkg) {
     ...pick(pkg, 'name ecosystem registry_url repository_url licenses status critical funding_links last_synced_at'),
     ...pick(pkg, 'latest_release_number latest_release_published_at first_release_published_at'),
     ...pick(pkg, 'downloads downloads_period dependent_packages_count dependent_repos_count usage_url'),
+    versions: pkg.versions_count,
+    activity: pkg.issue_metadata && {
+      active: pkg.issue_metadata.active_maintainers?.length,
+      merged: pkg.issue_metadata.past_year_merged_pull_requests_count,
+      closeSeconds: pkg.issue_metadata.past_year_avg_time_to_close_pull_request,
+    },
     rank: pkg.rankings?.average,
     maintainers: (pkg.maintainers ?? []).map(person => pick(person, 'login name html_url')),
     description: pkg.description?.slice(0, 400),
@@ -126,6 +132,8 @@ export function service(storage, version) {
         ...pick(repo, 'full_name html_url language license stargazers_count forks_count pushed_at archived fork'),
         open_issues_count: repo.has_issues === false ? null : repo.open_issues_count,
         ...pick(repo, 'last_synced_at funding_links'),
+        commits: repo.commit_stats?.total_commits,
+        distribution: repo.commit_stats?.dds,
         committers: repo.commit_stats?.total_committers,
         description: repo.description?.slice(0, 400),
         host: repo.host?.name,
@@ -177,5 +185,21 @@ export function service(storage, version) {
     return { repo, packages: pkg ? [pkg] : [], errors }
   }
 
-  return { getSites, summary, latestRelease }
+  function versionPath(registry, name) {
+    return packages + 'registries/' + encodeURIComponent(registry) + '/packages/' + encodeURIComponent(name) + '/versions'
+  }
+
+  function history({ registry, name, host }) {
+    const path = registry ? versionPath(registry, name)
+      : repos + 'hosts/' + encodeURIComponent(host) + '/repositories/' + encodeURIComponent(name) + '/releases'
+    const url = path + '?per_page=6'
+    return cached(url, async () => {
+      const rows = (await request(url))?.data ?? []
+      return rows.filter(row => !row.draft && Number.isFinite(Date.parse(row.published_at)))
+        .map(row => ({ name: row.number || row.tag_name, date: row.published_at }))
+        .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+    })
+  }
+
+  return { getSites, summary, latestRelease, history }
 }

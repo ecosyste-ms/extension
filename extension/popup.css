@@ -111,6 +111,23 @@ dl div { display: flex; flex-direction: column; justify-content: space-between; 
 .version:not(:first-child)::before, .version + span::before { content: '· '; }
 .counts { margin-top: 3px; }
 
+.tabs {
+  display: flex;
+  margin: 5px 0 9px;
+  border-bottom: 1px solid var(--line);
+  gap: 20px;
+}
+.tabs button {
+  background: none;
+  border-radius: 0;
+  margin: 0 0 -1px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.tabs button:hover, .tabs [aria-selected="true"] { color: var(--accent); }
+.tabs [aria-selected="true"] { border-color: currentColor; }
 .history {
   display: flex;
   align-items: baseline;
@@ -121,3 +138,11 @@ dl div { display: flex; flex-direction: column; justify-content: space-between; 
 }
 .history small { flex-shrink: 0; }
 .history + .history { border-top: 1px solid var(--line); }
+
+main:has(.tabs) {
+  display: flex;
+  flex-direction: column;
+  max-height: 524px;
+}
+[role="tabpanel"] { overflow-y: auto; scrollbar-width: thin; }
+[role="tabpanel"] > section:first-child > dl:first-child { margin-top: 0; }

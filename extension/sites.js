@@ -93,3 +93,19 @@ export function identify(url, sites) {
   const name = project.join('/').replace(/\.git$/, '')
   return { repository: forge.origin + '/' + name }
 }
+
+export function viewedVersion(url, registry) {
+  const page = new URL(url)
+  const path = page.pathname
+  const patterns = {
+    'npmjs.org': /^\/package\/(?:@[^/]+\/)?[^/]+\/v\/([^/]+)/,
+    'rubygems.org': /^\/gems\/[^/]+\/versions\/([^/]+)/,
+    'pypi.org': /^\/project\/[^/]+\/([^/]+)/,
+    'crates.io': /^\/crates\/[^/]+\/([^/]+)/,
+    'nuget.org': /^\/packages\/[^/]+\/([^/]+)/i,
+    'pub.dev': /^\/packages\/[^/]+\/versions\/([^/]+)/,
+    'hex.pm': /^\/packages\/[^/]+\/([^/]+)/,
+  }
+  const value = patterns[registry]?.exec(path)?.[1]
+  if (value && /^v?\d[\w.+-]*$/.test(value)) return value
+}

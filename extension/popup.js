@@ -149,15 +149,15 @@ function packageRow(section, pkg) {
   maintainers(row, pkg, true)
 }
 
-function packageInfo(pkg, license) {
-  const section = add(main, 'section')
-  details(section, [pkg.registry])
-  const title = add(section, 'div', null, 'title')
+function packageInfo(parent, pkg, license, viewed) {
+  const section = add(parent, 'section')
+  details(main, [pkg.registry, viewed && 'Viewing ' + shortVersion(viewed)])
+  const title = add(main, 'div', null, 'title')
   link(add(title, 'h1'), pkg.name, packageUrl(pkg))
   highlights(title, pkg)
   description(section, pkg.description)
   const info = add(section, 'small', null, 'inline')
-  version(info, pkg.latest_release_number)
+  if (pkg.latest_release_number) version(info, (viewed ? 'Latest ' : '') + pkg.latest_release_number)
   const released = date('Released', pkg.latest_release_published_at)
   if (released) add(info, 'span', released)
   details(section, [date('First published', pkg.first_release_published_at), license])
@@ -175,9 +175,9 @@ async function releaseInfo(parent, repo, url) {
   details(line, [date('', release.published_at)])
 }
 
-function repository(repo, primary, packageLicense) {
-  const section = add(main, 'section')
-  const title = add(section, 'div', null, primary ? '' : 'title')
+function repository(parent, repo, primary, packageLicense) {
+  const section = add(parent, 'section')
+  const title = add(primary ? main : section, 'div', null, primary ? '' : 'title')
   details(title, [repo.host, repo.fork && 'Fork'])
   if (repo.archived) badge(title, 'Archived', 'warning')
   const url = repoUrl(repo)
@@ -190,10 +190,10 @@ function repository(repo, primary, packageLicense) {
   if (primary && repo.host) releaseInfo(section, repo, url).catch(console.warn)
 }
 
-function funding(records) {
+function funding(parent, records) {
   const links = fundingLinks(records)
   if (!links.length) return
-  const section = add(main, 'section')
+  const section = add(parent, 'section')
   add(section, 'small', 'Support this project')
   const list = add(section, 'div', null, 'funding')
   for (const { href, label, icon } of links) {
@@ -217,37 +217,40 @@ function synced(iso) {
   time.title = new Date(iso).toLocaleString()
 }
 
-function render(target, summary) {
+function render(target, summary, viewed) {
   const { repo, packages, more, errors } = summary
   const pkg = target.registry && packages[0]
   const packageLicense = displayLicense(pkg?.licenses)
-  if (pkg) packageInfo(pkg, packageLicense)
-  if (repo) repository(repo, !!target.repository, packageLicense)
+  const overview = document.createElement('div')
+  if (pkg) packageInfo(overview, pkg, packageLicense, viewed)
+  if (repo) repository(overview, repo, !!target.repository, packageLicense)
+  if (repo || pkg) tabs(overview, summary, pkg, viewed)
+  else main.append(overview)
   if (target.repository && packages.length) {
-    const section = add(main, 'section')
+    const section = add(overview, 'section')
     add(section, 'small', more ? 'Top packages by dependents' : 'Packages')
     for (const group of packageGroups(packages)) packageGroup(section, group)
   }
-  funding([repo, ...packages])
+  funding(overview, [repo, ...packages])
   if (errors.length) {
-    add(main, 'p', errors.length === 2 ? 'Project data unavailable.' : errors[0] + ' data unavailable.')
-    button('Retry', target)
+    add(overview, 'p', errors.length === 2 ? 'Project data unavailable.' : errors[0] + ' data unavailable.')
+    button('Retry', target, overview)
   } else if (!repo && !packages.length) {
     add(main, 'p', 'No data for this project on ecosyste.ms yet.')
   }
   synced(target.repository ? repo?.last_synced_at : packages[0]?.last_synced_at)
 }
 
-function button(label, target) {
-  add(main, 'button', label).onclick = () => load(target)
+function button(label, target, parent = main) {
+  add(parent, 'button', label).onclick = () => load(target)
 }
 
 async function load(lookup) {
   main.textContent = 'Looking up this page…'
   try {
-    const { target, summary } = await browser.runtime.sendMessage({ lookup: JSON.stringify(lookup) })
+    const { target, summary, version } = await browser.runtime.sendMessage({ lookup: JSON.stringify(lookup) })
     main.replaceChildren()
-    if (summary) render(target, summary)
+    if (summary) render(target, summary, version)
     else if (target) {
       add(main, 'h2', target.repository || target.registry + ' / ' + target.name)
       add(main, 'p', 'This project may be private. Looking it up shares its name with ecosyste.ms.')
@@ -259,6 +262,91 @@ async function load(lookup) {
     main.textContent = 'Couldn’t load project data. '
     button('Retry', lookup)
   }
+}
+
+async function activity(panel, repo, pkg, packages) {
+  if (repo) {
+    const section = add(panel, 'section')
+    metrics(section, [['Commits', repo.commits], ['Committers', repo.committers]])
+    const share = 1 - Number(repo.distribution)
+    if (repo.commits && repo.distribution != null && share >= 0 && share <= 1) {
+      details(section, [Math.round(share * 100) + '% of commits by the top committer'])
+    }
+    details(section, [date('Last push', repo.pushed_at)])
+    const stats = packages.find(item => item.activity)?.activity
+    if (stats) {
+      const { active, merged, closeSeconds } = stats
+      metrics(section, [['Active maintainers', active], ['PRs merged in past year', merged]])
+      if (Number.isFinite(closeSeconds)) {
+        const duration = closeSeconds < 86400 ? Math.round(closeSeconds / 3600) + 'h' : Math.round(closeSeconds / 86400) + 'd'
+        details(section, ['Average PR close time (past year)', duration])
+      }
+    }
+  }
+  const section = add(panel, 'section')
+  add(section, 'h2', pkg ? 'Package versions' : 'Releases')
+  if (pkg) details(section, [pkg.versions != null && pkg.versions.toLocaleString() + ' versions', date('First published', pkg.first_release_published_at)])
+  const status = add(section, 'small', 'Loading recent releases…')
+  const history = pkg ? { name: pkg.name, registry: pkg.registry } : { name: repo.full_name, host: repo.host }
+  try {
+    const rows = await browser.runtime.sendMessage({ history })
+    if (!rows.length) {
+      status.textContent = 'No published releases listed.'
+      return
+    }
+    status.remove()
+    if (rows.length > 2) {
+      const days = (Date.parse(rows[0].date) - Date.parse(rows.at(-1).date)) / (rows.length - 1) / 86400000
+      const gap = days < 1 ? 'under a day' : Math.round(days) + (Math.round(days) === 1 ? ' day' : ' days')
+      details(section, ['Average gap between releases', gap])
+    }
+    for (const row of rows.slice(0, 4)) {
+      const line = add(section, 'div', null, 'history')
+      version(line, row.name)
+      add(line, 'small', date('', row.date))
+    }
+  } catch {
+    status.textContent = 'Release history unavailable.'
+  }
+}
+
+function tabs(overview, { repo, packages }, pkg, viewed) {
+  const bar = add(main, 'div', null, 'tabs')
+  bar.setAttribute('role', 'tablist')
+  bar.setAttribute('aria-label', 'Project details')
+  const panels = [overview, document.createElement('div')]
+  const buttons = ['Overview', 'Activity'].map((label, index) => {
+    const tab = add(bar, 'button', label)
+    const panel = panels[index]
+    main.append(panel)
+    tab.id = 'tab-' + index
+    panel.id = 'panel-' + index
+    tab.setAttribute('role', 'tab')
+    tab.setAttribute('aria-controls', panel.id)
+    panel.setAttribute('role', 'tabpanel')
+    panel.setAttribute('aria-labelledby', tab.id)
+    panel.tabIndex = 0
+    tab.onclick = () => select(index)
+    tab.onkeydown = event => {
+      const next = { ArrowRight: (index + 1) % 2, ArrowLeft: (index + 1) % 2, Home: 0, End: 1 }[event.key]
+      if (next == null) return
+      event.preventDefault()
+      buttons[next].focus()
+      select(next)
+    }
+    return tab
+  })
+  const load = [null, () => activity(panels[1], repo, pkg, packages)]
+  function select(index) {
+    buttons.forEach((tab, i) => {
+      tab.setAttribute('aria-selected', String(i === index))
+      tab.tabIndex = i === index ? 0 : -1
+      panels[i].hidden = i !== index
+    })
+    load[index]?.()
+    load[index] = null
+  }
+  select(0)
 }
 
 load()
