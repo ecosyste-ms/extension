@@ -141,7 +141,7 @@ export function service(storage, version) {
         remaining.push(...batch.filter(pkg => pkg.status !== 'removed'))
         if (!batch.length || !result.headers.get('link')?.includes('rel="next"')) break
       }
-      const rows = remaining.length > 1 ? remaining : firstPage
+      const rows = remaining.length > 0 ? remaining : firstPage
       return { packages: rows.slice(0, 5).map(packageRecord), more: rows.length > 5 }
     })
   }

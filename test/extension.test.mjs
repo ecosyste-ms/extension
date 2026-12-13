@@ -264,7 +264,7 @@ test('the latest release is cached without retaining the full changelog', async 
   assert.equal(request.mock.callCount(), 1)
 })
 
-test('repository summaries hide removed packages only with at least two alternatives', async t => {
+test('repository summaries hide removed packages when there is at least one alternative', async t => {
   const removed = { name: 'old', status: 'removed' }
   const other = { name: 'other', status: null }
   const replacement = { name: 'replacement', status: 'deprecated' }
@@ -279,7 +279,7 @@ test('repository summaries hide removed packages only with at least two alternat
   }
   assert.deepEqual(await names(), ['old'])
   rows.push(other)
-  assert.deepEqual(await names(), ['old', 'other'])
+  assert.deepEqual(await names(), ['other'])
   rows.push(replacement)
   assert.deepEqual(await names(), ['other', 'replacement'])
 })
