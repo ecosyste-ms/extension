@@ -335,3 +335,16 @@ test('registry lookup errors do not trigger package pings', async t => {
   assert.deepEqual(result.errors, ['Package'])
   assert.equal(request.mock.callCount(), 1)
 })
+
+test('repository summaries hide disabled issues but preserve a genuine zero', async t => {
+  let enabled
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/packages/lookup')) return Response.json([])
+    return Response.json({ full_name: 'ijl/orjson', has_issues: enabled, open_issues_count: 0 })
+  })
+  for (enabled of [false, true, undefined]) {
+    const api = service({ session: area() })
+    const { repo } = await api.summary({ repository: 'https://github.com/ijl/orjson' })
+    assert.equal(repo.open_issues_count, enabled === false ? null : 0)
+  }
+})

@@ -122,7 +122,8 @@ export function service(storage, version) {
       if (!result) return null
       const repo = result.data
       return {
-        ...pick(repo, 'full_name html_url language license stargazers_count forks_count open_issues_count pushed_at archived fork'),
+        ...pick(repo, 'full_name html_url language license stargazers_count forks_count pushed_at archived fork'),
+        open_issues_count: repo.has_issues === false ? null : repo.open_issues_count,
         ...pick(repo, 'last_synced_at funding_links'),
         committers: repo.commit_stats?.total_committers,
         description: repo.description?.slice(0, 400),
